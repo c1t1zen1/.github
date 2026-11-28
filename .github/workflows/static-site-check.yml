@@ -1,0 +1,84 @@
+# Reusable workflow: checks that every local href/src in a static site's HTML
+# points at a file that exists. Call it from any repository with:
+#
+#   jobs:
+#     site:
+#       uses: c1t1zen1/.github/.github/workflows/static-site-check.yml@main
+#       with:
+#         path: .            # folder that holds the site
+#
+name: Static site check
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: Folder containing the site's HTML
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: Local links resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Check local links
+        shell: python {0}
+        env:
+          SITE_ROOT: ${{ inputs.path }}
+        run: |
+          """Fail if any local href/src in the site's HTML points at a file that doesn't exist."""
+          import os, sys, re
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit, unquote
+          
+          root = os.path.abspath(os.environ.get("SITE_ROOT", "."))
+          SKIP = ("http:", "https:", "mailto:", "tel:", "data:", "javascript:", "#", "//", "{{", "${")
+          
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.found = []
+              def handle_starttag(self, tag, attrs):
+                  for k, v in attrs:
+                      if k in ("href", "src") and v:
+                          self.found.append((tag, v.strip()))
+          
+          broken, checked, pages = [], 0, 0
+          for dirpath, dirs, files in os.walk(root):
+              dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+              for f in files:
+                  if not f.endswith(".html"):
+                      continue
+                  pages += 1
+                  path = os.path.join(dirpath, f)
+                  p = Links()
+                  p.feed(open(path, encoding="utf-8", errors="replace").read())
+                  for tag, url in p.found:
+                      if url.lower().startswith(SKIP) or tag == "a" and url.startswith("?"):
+                          continue
+                      target = unquote(urlsplit(url).path)
+                      if not target:
+                          continue
+                      base = root if target.startswith("/") else dirpath
+                      full = os.path.normpath(os.path.join(base, target.lstrip("/")))
+                      checked += 1
+                      if not (os.path.isfile(full) or os.path.isfile(os.path.join(full, "index.html"))):
+                          broken.append(f"{os.path.relpath(path, root)}: <{tag}> {url}")
+          
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          lines = [f"### {'❌' if broken else '✅'} Static site check", f"{pages} pages, {checked} local links checked, {len(broken)} broken"]
+          lines += [f"- `{b}`" for b in broken[:200]]
+          if summary:
+              open(summary, "a").write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          sys.exit(1 if broken else 0)
