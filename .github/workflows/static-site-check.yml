@@ -5,7 +5,8 @@
 #     site:
 #       uses: c1t1zen1/.github/.github/workflows/static-site-check.yml@main
 #       with:
-#         path: .            # folder that holds the site
+#         path: .                      # folder that holds the site
+#         base-path: /my-repo          # optional: Pages project-site prefix
 #
 name: Static site check
 
@@ -16,6 +17,10 @@ on:
         description: Folder containing the site's HTML
         type: string
         default: "."
+      base-path:
+        description: URL prefix the site is served under (e.g. /my-repo for a Pages project site). Root-absolute links starting with it are resolved against the site folder.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -36,6 +41,7 @@ jobs:
         shell: python {0}
         env:
           SITE_ROOT: ${{ inputs.path }}
+          BASE_PATH: ${{ inputs.base-path }}
         run: |
           """Fail if any local href/src in the site's HTML points at a file that doesn't exist."""
           import os, sys, re
@@ -43,6 +49,7 @@ jobs:
           from urllib.parse import urlsplit, unquote
           
           root = os.path.abspath(os.environ.get("SITE_ROOT", "."))
+          base_path = "/" + os.environ.get("BASE_PATH", "").strip("/") if os.environ.get("BASE_PATH", "").strip("/") else ""
           SKIP = ("http:", "https:", "mailto:", "tel:", "data:", "javascript:", "#", "//", "{{", "${")
           
           class Links(HTMLParser):
@@ -67,6 +74,8 @@ jobs:
                       if url.lower().startswith(SKIP) or tag == "a" and url.startswith("?"):
                           continue
                       target = unquote(urlsplit(url).path)
+                      if base_path and (target == base_path or target.startswith(base_path + "/")):
+                          target = "/" + target[len(base_path):].lstrip("/")
                       if not target:
                           continue
                       base = root if target.startswith("/") else dirpath
