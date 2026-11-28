@@ -1,0 +1,46 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  yaml:
+    name: Issue forms and workflows are valid
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml==6.0.3
+      - name: Parse and sanity-check every YAML file
+        shell: python {0}
+        run: |
+          import glob, sys, yaml
+          problems = []
+          forms = glob.glob("ISSUE_TEMPLATE/*.yml")
+          for path in forms + glob.glob(".github/workflows/*.yml"):
+              try:
+                  doc = yaml.safe_load(open(path))
+              except yaml.YAMLError as exc:
+                  problems.append(f"{path}: {exc}")
+                  continue
+              if path.startswith("ISSUE_TEMPLATE/") and not path.endswith("config.yml"):
+                  for key in ("name", "description", "body"):
+                      if key not in doc:
+                          problems.append(f"{path}: issue form is missing '{key}'")
+                  ids = [b.get("id") for b in doc.get("body", []) if b.get("id")]
+                  if len(ids) != len(set(ids)):
+                      problems.append(f"{path}: duplicate field ids")
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as s:
+              s.write(f"Checked {len(forms)} issue templates and the workflows: {'❌ ' + str(len(problems)) + ' problem(s)' if problems else '✅ all valid'}\n")
+          print("\n".join(problems) or "all valid")
+          sys.exit(1 if problems else 0)
